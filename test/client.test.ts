@@ -132,6 +132,26 @@ describe("AudD.recognize", () => {
     consoleWarn.mockRestore();
   });
 
+  it("a code 51 warning next to a successful result is shown", async () => {
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const answers = [
+      { result: { title: "T" }, warning: { error_code: 51, error_message: "you used deprecated parameters" } },
+      { result: null, warning: { error_code: 51, error_message: "you used deprecated parameters" } },
+      { result: null, warning: { error_code: 52, error_message: "something else" } },
+      { result: null, warning: "text" },
+      { result: null },
+    ];
+    const fetchImpl = mockFetch(
+      () => new Response(JSON.stringify({ status: "success", ...answers.shift() })),
+    );
+    const audd = new AudD({ apiToken: "test", fetch: fetchImpl });
+    expect((await audd.recognize("https://x.mp3"))?.title).toBe("T");
+    for (let i = 0; i < 4; i++) expect(await audd.recognize("https://x.mp3")).toBeNull();
+    const line = "audd: deprecated parameter — you used deprecated parameters";
+    expect(consoleWarn.mock.calls).toEqual([[line], [line]]);
+    consoleWarn.mockRestore();
+  });
+
   it("code 51 without result raises AudDInvalidRequestError", async () => {
     const fetchImpl = mockFetch(
       () =>

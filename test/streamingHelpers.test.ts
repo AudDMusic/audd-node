@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseRecognitionResult, type RecognitionResult } from "../src/models.js";
+import { parseEnterpriseMatch, parseRecognitionResult, type RecognitionResult } from "../src/models.js";
 
 function mkResult(songLink?: string, extras: Record<string, unknown> = {}): RecognitionResult {
   const raw: Record<string, unknown> = { timecode: "00:01" };
@@ -13,7 +13,7 @@ describe("streaming helpers", () => {
   it("streamingUrl returns lis.tn redirect for lis.tn song_link", () => {
     const r = mkResult("https://lis.tn/abc");
     expect(r.streamingUrl("spotify")).toBe("https://lis.tn/abc?spotify");
-    expect(r.streamingUrl("apple_music")).toBe("https://lis.tn/abc?apple_music");
+    expect(r.streamingUrl("apple_music")).toBe("https://lis.tn/abc?apple");
     expect(r.streamingUrl("youtube")).toBe("https://lis.tn/abc?youtube");
   });
 
@@ -48,6 +48,24 @@ describe("streaming helpers", () => {
       apple_music: { url: "https://music.apple.com/us/album/x/123" },
     });
     expect(r.streamingUrl("apple_music")).toBe("https://music.apple.com/us/album/x/123");
+  });
+
+  it.each([parseRecognitionResult, parseEnterpriseMatch])(
+    "streamingUrls gives a lis.tn redirect for every service that has one (%o)",
+    (parse) => {
+      expect(parse({ song_link: "https://lis.tn/abc" }).streamingUrls()).toEqual({
+        spotify: "https://lis.tn/abc?spotify",
+        apple_music: "https://lis.tn/abc?apple",
+        deezer: "https://lis.tn/abc?deezer",
+        youtube: "https://lis.tn/abc?youtube",
+      });
+    },
+  );
+
+  it("streamingUrl returns null for Napster, which has shut down", () => {
+    const r = mkResult("https://lis.tn/abc", { napster: { href: "https://app.napster.com/track/x" } });
+    expect(r.streamingUrl("napster")).toBeNull();
+    expect(r.streamingUrls().napster).toBeUndefined();
   });
 
   it("streamingUrl throws on unknown provider", () => {

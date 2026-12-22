@@ -161,6 +161,7 @@ function buildEnterpriseFields(opts: RecognizeEnterpriseOptions): Record<string,
 interface MaybeError {
   status?: unknown;
   error?: { error_code?: number; error_message?: string } | undefined;
+  warning?: unknown;
   result?: unknown;
 }
 
@@ -168,11 +169,15 @@ function isDeprecationPassThrough(body: MaybeError): boolean {
   return body.error?.error_code === DEPRECATED_PARAMS_CODE && body.result != null;
 }
 
+function warnDeprecated(message: unknown): void {
+  const text = typeof message === "string" ? message : "Deprecated parameter used";
+  console.warn(`audd: deprecated parameter — ${text}`);
+}
+
 function maybeWarnAndStrip(body: MaybeError): void {
   if (!isDeprecationPassThrough(body)) return;
-  const msg = body.error?.error_message ?? "Deprecated parameter used";
-  // Mirror audd-python behaviour: emit a warning, then look like a success.
-  console.warn(`audd: deprecated parameter — ${msg}`);
+  // Emit a warning, then look like a success.
+  warnDeprecated(body.error?.error_message);
   delete body.error;
   body.status = "success";
 }
@@ -186,7 +191,7 @@ function maybeWarnAndStrip(body: MaybeError): void {
  * - 2xx with non-JSON body → AudDSerializationError
  * - status=error with code-51 + result → emit warning, strip, fall through
  * - status=error otherwise → raise typed exception
- * - status=success or stripped → return body
+ * - status=success or stripped → return body (a code-51 `warning` in it is shown first)
  */
 export function decodeOrRaise(resp: HttpResponse): Record<string, unknown> {
   const body = resp.jsonBody;
@@ -212,6 +217,10 @@ export function decodeOrRaise(resp: HttpResponse): Record<string, unknown> {
     });
   }
   if (obj.status === "success") {
+    const warning = asObject(obj.warning);
+    if (Number(warning?.error_code) === DEPRECATED_PARAMS_CODE) {
+      warnDeprecated(warning?.error_message);
+    }
     return obj;
   }
   throw new AudDServerError({

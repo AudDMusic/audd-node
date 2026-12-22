@@ -124,7 +124,10 @@ export function parseOffsetToSeconds(o: unknown): number | undefined {
   return total;
 }
 
-/** Streaming providers supported by the lis.tn redirect helper. */
+/**
+ * Streaming services the `streamingUrl` helpers know. Napster has shut down:
+ * for `"napster"` they return `null`.
+ */
 export type StreamingProvider =
   | "spotify"
   | "apple_music"
@@ -132,15 +135,26 @@ export type StreamingProvider =
   | "napster"
   | "youtube";
 
-const STREAMING_PROVIDERS: readonly StreamingProvider[] = [
-  "spotify",
-  "apple_music",
-  "deezer",
-  "napster",
-  "youtube",
-] as const;
+/** What to add to a lis.tn link to be redirected to a service; `null` when there's no redirect. */
+const LIS_TN_KEYS: Record<StreamingProvider, string | null> = {
+  spotify: "spotify",
+  apple_music: "apple",
+  deezer: "deezer",
+  napster: null,
+  youtube: "youtube",
+};
 
-function lisTnStreamingUrl(songLink: string | undefined, provider: string): string | null {
+const STREAMING_PROVIDERS = Object.keys(LIS_TN_KEYS) as StreamingProvider[];
+
+function lisTnStreamingUrl(
+  songLink: string | undefined,
+  provider: StreamingProvider,
+): string | null {
+  const key = LIS_TN_KEYS[provider];
+  return key === null ? null : lisTnUrl(songLink, key);
+}
+
+function lisTnUrl(songLink: string | undefined, key: string): string | null {
   if (songLink === undefined || songLink === "") return null;
   let parsed: URL;
   try {
@@ -150,7 +164,7 @@ function lisTnStreamingUrl(songLink: string | undefined, provider: string): stri
   }
   if (parsed.hostname !== "lis.tn") return null;
   const sep = parsed.search ? "&" : "?";
-  return `${songLink}${sep}${provider}`;
+  return `${songLink}${sep}${key}`;
 }
 
 export interface RecognitionResult {
@@ -169,6 +183,7 @@ export interface RecognitionResult {
   appleMusic?: Record<string, unknown> | undefined;
   spotify?: Record<string, unknown> | undefined;
   deezer?: Record<string, unknown> | undefined;
+  /** @deprecated Napster has shut down, and the API no longer returns its data. */
   napster?: Record<string, unknown> | undefined;
   musicbrainz?: ReadonlyArray<Record<string, unknown>> | undefined;
   /** Forward-compat: any unknown keys from the server. */
@@ -186,9 +201,9 @@ export interface RecognitionResult {
    *
    * Resolution order:
    * 1. Direct URL from the metadata block (e.g. `apple_music.url`,
-   *    `spotify.external_urls.spotify`, `deezer.link`, `napster.href`) when
-   *    the user requested that provider via `return=`.
-   * 2. lis.tn redirect (`{songLink}?{provider}`) when `songLink` is on lis.tn.
+   *    `spotify.external_urls.spotify`, `deezer.link`) when the user
+   *    requested that provider via `return=`.
+   * 2. lis.tn redirect (such as `{songLink}?spotify`) when `songLink` is on lis.tn.
    * 3. `null` otherwise. YouTube has only the lis.tn-redirect path.
    */
   streamingUrl(provider: StreamingProvider): string | null;
@@ -206,7 +221,7 @@ export interface RecognitionResult {
 }
 
 function directStreamingUrl(
-  result: Pick<RecognitionResult, "appleMusic" | "spotify" | "deezer" | "napster">,
+  result: Pick<RecognitionResult, "appleMusic" | "spotify" | "deezer">,
   provider: string,
 ): string | null {
   if (provider === "apple_music" && result.appleMusic !== undefined) {
@@ -223,9 +238,6 @@ function directStreamingUrl(
   } else if (provider === "deezer" && result.deezer !== undefined) {
     const link = result.deezer["link"];
     if (typeof link === "string" && link.length > 0) return link;
-  } else if (provider === "napster" && result.napster !== undefined) {
-    const href = result.napster["href"];
-    if (typeof href === "string" && href.length > 0) return href;
   }
   return null;
 }
@@ -308,7 +320,7 @@ export function parseRecognitionResult(raw: unknown): RecognitionResult {
       return audioId === undefined && (artist !== undefined || title !== undefined);
     },
     get thumbnailUrl() {
-      return lisTnStreamingUrl(songLink, "thumb");
+      return lisTnUrl(songLink, "thumb");
     },
     streamingUrl(provider: StreamingProvider): string | null {
       if (!STREAMING_PROVIDERS.includes(provider)) {
@@ -470,8 +482,9 @@ export function parseEnterpriseChunkResult(raw: unknown): EnterpriseChunkResult 
   const songs = songsRaw.map((s) => {
     const match = parseEnterpriseMatch(s);
     if (base !== undefined) {
-      match.startSeconds = base + (match.startOffset ?? 0) / 1000;
-      match.endSeconds = base + (match.endOffset ?? 0) / 1000;
+      const baseMs = Math.round(base * 1000);
+      match.startSeconds = (baseMs + (match.startOffset ?? 0)) / 1000;
+      match.endSeconds = (baseMs + (match.endOffset ?? 0)) / 1000;
     }
     return match;
   });
@@ -520,6 +533,8 @@ export function parseStream(raw: unknown): Stream {
  * same track.
  */
 export interface StreamCallbackSong {
+  /** Set when the song is from your own catalog: the `audioId` you passed to `customCatalog.add`. */
+  audioId?: number | undefined;
   artist?: string | undefined;
   title?: string | undefined;
   score?: number | undefined;
@@ -532,12 +547,14 @@ export interface StreamCallbackSong {
   appleMusic?: Record<string, unknown> | undefined;
   spotify?: Record<string, unknown> | undefined;
   deezer?: Record<string, unknown> | undefined;
+  /** @deprecated Napster has shut down, and the API no longer returns its data. */
   napster?: Record<string, unknown> | undefined;
   musicbrainz?: ReadonlyArray<Record<string, unknown>> | undefined;
   extras: Record<string, unknown>;
 }
 
 const STREAM_CALLBACK_SONG_KEYS = [
+  "audio_id",
   "artist",
   "title",
   "score",
@@ -565,6 +582,7 @@ function parseStreamCallbackSong(raw: unknown): StreamCallbackSong {
         | undefined)
     : undefined;
   return {
+    audioId: asInteger(r.audio_id),
     artist,
     title,
     score,

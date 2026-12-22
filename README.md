@@ -15,7 +15,7 @@ The API itself is so simple that it can easily be used even without an SDK: [doc
 npm install @audd/sdk
 ```
 
-Get your API token at [dashboard.audd.io](https://dashboard.audd.io).
+Get your API token at [dashboard.audd.io](https://dashboard.audd.io). The first 300 requests are free.
 
 Recognize from a URL:
 
@@ -142,7 +142,8 @@ matches:
 const matches = await audd.recognizeEnterprise("./show.mp3", { limit: 20 });
 
 for (const m of matches) {
-  console.log(m.timecode, m.artist, m.title);
+  // startSeconds: where the song starts in your file, in seconds
+  console.log(m.startSeconds, m.artist, m.title);
 }
 ```
 
@@ -210,7 +211,7 @@ Every `AudDAPIError` exposes `errorCode`, `serverMessage`, `httpStatus`,
 import { AudD } from "@audd/sdk";
 
 const audd = new AudD("...token...", {
-  maxRetries: 3,        // retry budget per call
+  maxRetries: 3,        // attempts per call, the first one included
   backoffFactorMs: 500, // initial backoff (ms), jittered, exponential
   fetch: customFetch,   // bring your own fetch (proxy, mTLS, observability)
   onEvent: (e) => {     // request/response/exception inspection hook
@@ -218,6 +219,12 @@ const audd = new AudD("...token...", {
   },
 });
 ```
+
+A call is tried again when no connection could be made. A recognition is
+also tried again after an HTTP 5xx answer, and each retry sends the audio
+again: with `maxRetries: 1`, every call is sent once. After a timeout, or
+when the connection breaks after the audio was sent, a recognition isn't
+sent again, because the server may already have it.
 
 A custom `fetch` replaces the SDK's transport. On Node, the built-in
 `fetch` stops waiting for a response after 5 minutes unless its undici
@@ -276,22 +283,34 @@ import express from "express";
 import { handleCallback } from "@audd/sdk";
 
 const app = express();
-app.use(express.json());
 
 app.post("/audd-callback", async (req, res) => {
-  const { match, notification } = await handleCallback(req);
-  if (match) {
-    console.log(`${match.song?.artist ?? "?"} - ${match.song?.title ?? "?"}  score=${match.song?.score ?? "?"}`);
-    for (const alt of match.alternatives) {
-      // alternatives are variant catalog releases — different artist/title is possible
-      console.log(`  alt: ${alt.artist} - ${alt.title}`);
+  try {
+    const { match, notification } = await handleCallback(req);
+    if (match) {
+      console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+    } else if (notification) {
+      console.log(`#${notification.notificationCode} ${notification.notificationMessage}`);
     }
-  } else if (notification) {
-    console.log(`#${notification.notificationCode} ${notification.notificationMessage}`);
+  } catch (err) {
+    console.error("not a callback:", err);
   }
-  res.json({ ok: true });
+  // 200 OK in every case: a callback that gets another status is queued and sent again
+  res.sendStatus(200);
 });
+
+app.listen(8080);
 ```
+
+Answer `200 OK` to every POST on the callback path, and log a body you
+can't read: a callback that gets another status is [put in a queue and
+sent again](https://docs.audd.io/streams#using-callbacks). That's why the
+route has no `express.json()`: with it, Express itself answers `400` to a
+body that isn't JSON, before your handler runs.
+
+A callback with a match is one play of a song. `match.song` is the top
+match; `match.alternatives` can have other candidates for the same play,
+sometimes with a different artist or title.
 
 If you already have the body bytes (queue consumer, replay tool), call
 `parseCallback(body)` directly — it accepts a parsed JSON object or a
@@ -299,8 +318,10 @@ JSON string and returns the same `{ match, notification }` shape.
 
 #### Per-framework wiring
 
-The same `handleCallback(req)` works across Node web frameworks — register
-a POST route and pass the request object in.
+The same `handleCallback(req)` works across Node web frameworks: register
+a POST route and pass the request object in. The examples keep the
+framework's own JSON parser away from the route, because it would answer
+`400` to a body that isn't JSON.
 
 `Fastify`:
 
@@ -309,11 +330,24 @@ import Fastify from "fastify";
 import { handleCallback } from "@audd/sdk";
 
 const app = Fastify();
-app.post("/audd-callback", async (req, reply) => {
-  const { match } = await handleCallback(req);
-  if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
-  return { ok: true };
+
+app.register(async (route) => {
+  // on this route only, take every body as text
+  route.removeAllContentTypeParsers();
+  route.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
+
+  route.post("/audd-callback", async (req) => {
+    try {
+      const { match } = await handleCallback(req);
+      if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+    } catch (err) {
+      console.error("not a callback:", err);
+    }
+    return { ok: true };
+  });
 });
+
+await app.listen({ port: 8080 });
 ```
 
 `Koa`:
@@ -321,19 +355,23 @@ app.post("/audd-callback", async (req, reply) => {
 ```ts
 import Koa from "koa";
 import Router from "@koa/router";
-import bodyParser from "koa-bodyparser";
 import { handleCallback } from "@audd/sdk";
 
 const app = new Koa();
 const router = new Router();
 
-app.use(bodyParser());
 router.post("/audd-callback", async (ctx) => {
-  const { match } = await handleCallback(ctx.request);
-  if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+  try {
+    const { match } = await handleCallback(ctx.req);
+    if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+  } catch (err) {
+    console.error("not a callback:", err);
+  }
   ctx.body = { ok: true };
 });
-app.use(router.routes());
+app.use(router.routes()); // if your app has a body parser, add it after this line
+
+app.listen(8080);
 ```
 
 `Next.js` (App Router, `app/api/audd-callback/route.ts`):
@@ -343,8 +381,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { handleCallback } from "@audd/sdk";
 
 export async function POST(req: NextRequest) {
-  const { match } = await handleCallback(req);
-  if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+  try {
+    const { match } = await handleCallback(req);
+    if (match) console.log(`${match.song?.artist ?? "?"} — ${match.song?.title ?? "?"}`);
+  } catch (err) {
+    console.error("not a callback:", err);
+  }
   return NextResponse.json({ ok: true });
 }
 ```

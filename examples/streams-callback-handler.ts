@@ -15,24 +15,29 @@ import express from "express";
 import { handleCallback } from "@audd/sdk";
 
 const app = express();
-app.use(express.json());
+// No express.json() on this route: with it, Express itself answers 400 to a body that isn't JSON.
 
 app.post("/audd-callback", async (req, res) => {
-  const { match, notification } = await handleCallback(req);
-  if (match) {
-    console.log(
-      \`radio=\${match.radioId}  \${match.song?.artist ?? "?"} - \${match.song?.title ?? "?"}  score=\${match.song?.score ?? "?"}\`,
-    );
-    for (const alt of match.alternatives) {
-      // Alternatives may be variant catalog releases — different artist/title.
-      console.log(\`  alt: \${alt.artist} - \${alt.title}\`);
+  try {
+    const { match, notification } = await handleCallback(req);
+    if (match) {
+      console.log(
+        \`radio=\${match.radioId}  \${match.song?.artist ?? "?"} - \${match.song?.title ?? "?"}  score=\${match.song?.score ?? "?"}\`,
+      );
+      for (const alt of match.alternatives) {
+        // Alternatives may be variant catalog releases — different artist/title.
+        console.log(\`  alt: \${alt.artist} - \${alt.title}\`);
+      }
+    } else if (notification) {
+      console.log(
+        \`radio=\${notification.radioId}  notification \${notification.notificationCode}: \${notification.notificationMessage}\`,
+      );
     }
-  } else if (notification) {
-    console.log(
-      \`radio=\${notification.radioId}  notification \${notification.notificationCode}: \${notification.notificationMessage}\`,
-    );
+  } catch (err) {
+    console.error("not a callback:", err);
   }
-  res.json({ ok: true });
+  // 200 OK in every case: a callback that gets another status is queued and sent again
+  res.sendStatus(200);
 });
 
 app.listen(5000);

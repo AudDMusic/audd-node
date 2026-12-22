@@ -5,6 +5,7 @@ import {
   DuplicateReturnParameterError,
   parseCallback,
 } from "../src/helpers.js";
+import { AudDSerializationError } from "../src/errors.js";
 
 describe("deriveLongpollCategory", () => {
   it("matches the byte-for-byte vector verified against audd-python", () => {
@@ -105,6 +106,36 @@ describe("parseCallback re-export", () => {
 
   it("throws on invalid JSON string", () => {
     expect(() => parseCallback("not json")).toThrowError(/not valid JSON/);
+  });
+
+  it("fields of the wrong kind are not an error", () => {
+    const odd = parseCallback(
+      '{"result":{"radio_id":[7],"timestamp":{"a":1},"play_length":[1],"results":[1,null,"x",{"title":7,"score":"85"}]}}',
+    );
+    expect(odd.match?.song?.title).toBe("7");
+    expect(odd.match?.song?.score).toBe(85);
+    expect(odd.match?.alternatives).toEqual([]);
+    for (const results of ['"x"', "null", "{}", "[]"]) {
+      expect(parseCallback(`{"result":{"results":${results}}}`).match?.song ?? null).toBeNull();
+    }
+    const note = parseCallback(
+      '{"notification":{"radio_id":[3],"notification_code":{"a":1},"notification_message":"can\'t connect"},"time":{"a":1}}',
+    ).notification;
+    expect(note?.notificationMessage).toBe("can't connect");
+    expect(note?.time).toBeUndefined();
+  });
+
+  it("a match next to an empty notification field is a match", () => {
+    const p = parseCallback('{"notification":null,"result":{"results":[{"title":"T"}]}}');
+    expect(p.match?.song?.title).toBe("T");
+    expect(p.notification).toBeNull();
+  });
+
+  it("bodies that are not callbacks throw AudDSerializationError", () => {
+    const bodies = ["", "hello", "null", "7", "[]", "{}", '{"notification":null}', '{"notification":[]}', '{"notification":"x"}'];
+    for (const body of bodies) {
+      expect(() => parseCallback(body), body).toThrow(AudDSerializationError);
+    }
   });
 
   it("throws when neither result nor notification present", () => {

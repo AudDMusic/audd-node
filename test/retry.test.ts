@@ -21,6 +21,15 @@ class TimeoutError extends Error {
   override readonly name = "AbortError";
 }
 
+/** What Node's `fetch` throws when nothing listens at the address. */
+const refused = (): TypeError =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), {
+      code: "ECONNREFUSED",
+      syscall: "connect",
+    }),
+  });
+
 function counter<T>(items: (T | Error)[]): {
   fn: () => Promise<T>;
   attempts: () => number;
@@ -96,7 +105,7 @@ describe("retry policy", () => {
   });
 
   it("mutating retries pre-upload TypeError (network)", async () => {
-    const c = counter<HttpResponse>([new TypeError("fetch failed"), ok()]);
+    const c = counter<HttpResponse>([refused(), ok()]);
     const r = await retry(c.fn, {
       retryClass: "mutating",
       maxAttempts: 3,
@@ -133,7 +142,7 @@ describe("retry policy", () => {
   });
 
   it("recognition retries pre-upload network error", async () => {
-    const c = counter<HttpResponse>([new TypeError("fetch failed"), ok()]);
+    const c = counter<HttpResponse>([refused(), ok()]);
     const r = await retry(c.fn, {
       retryClass: "recognition",
       maxAttempts: 3,
@@ -169,7 +178,7 @@ describe("retry policy", () => {
   });
 
   it("none does NOT retry pre-upload connection error", async () => {
-    const c = counter<HttpResponse>([new TypeError("fetch failed"), ok()]);
+    const c = counter<HttpResponse>([refused(), ok()]);
     await expect(
       retry(c.fn, {
         retryClass: "none",

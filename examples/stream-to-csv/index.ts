@@ -151,26 +151,24 @@ async function main(): Promise<void> {
   await Promise.all([
     (async () => {
       for await (const m of poll.matches) {
-        // The top match plus any variant releases (different artist/title is
-        // possible — alternatives are catalog variants, not lower-confidence
-        // guesses at the same recording).
-        for (const song of [m.song, ...m.alternatives]) {
-          if (!song) continue;
-          csv.write(
-            row([
-              m.timestamp ?? "",
-              m.radioId,
-              song.score,
-              song.artist,
-              song.title,
-              song.album ?? "",
-              song.songLink ?? "",
-            ]),
-          );
-          console.log(
-            `${m.timestamp ?? "?"}  ${song.artist} - ${song.title}  (score=${String(song.score)})`,
-          );
-        }
+        // A match is one play of a song: one row, with the top match. Other
+        // candidates for the same play are in m.alternatives.
+        const song = m.song;
+        if (!song) continue;
+        csv.write(
+          row([
+            m.timestamp ?? "",
+            m.radioId,
+            song.score,
+            song.artist,
+            song.title,
+            song.album ?? "",
+            song.songLink ?? "",
+          ]),
+        );
+        console.log(
+          `${m.timestamp ?? "?"}  ${song.artist} - ${song.title}  (score=${String(song.score)})`,
+        );
       }
     })(),
     (async () => {

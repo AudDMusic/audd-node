@@ -209,6 +209,15 @@ describe("models — EnterpriseMatch", () => {
     expect(c.songs[0]?.startSeconds).toBe(3723 + 1);
     expect(c.songs[0]?.endSeconds).toBe(3723 + 4);
   });
+
+  it("gives the position to the millisecond, without floating-point noise", () => {
+    const c = parseEnterpriseChunkResult({
+      songs: [{ start_offset: 9020, end_offset: 9980 }],
+      offset: "00:24",
+    });
+    expect(c.songs[0]?.startSeconds).toBe(33.02);
+    expect(c.songs[0]?.endSeconds).toBe(33.98);
+  });
 });
 
 describe("models — Stream", () => {
@@ -261,6 +270,13 @@ describe("models — StreamCallbackMatch", () => {
     expect(m.song.artist).toBe("A");
     expect(m.alternatives).toHaveLength(1);
     expect(m.alternatives[0]?.artist).toBe("A2");
+  });
+
+  it("carries the audioId of a song from your own catalog", () => {
+    const m = parseStreamCallbackMatch({ results: [{ audio_id: 146, title: "T" }, { title: "U" }] });
+    expect(m.song?.audioId).toBe(146);
+    expect(m.song?.extras).not.toHaveProperty("audio_id");
+    expect(m.alternatives[0]?.audioId).toBeUndefined();
   });
 
   it("tolerates empty results", () => {

@@ -78,6 +78,7 @@ export function addReturnToUrl(
 type CallbackRequestLike =
   | { text(): Promise<string> }
   | { body?: unknown; [k: string]: unknown }
+  | { body?: unknown }
   | AsyncIterable<unknown>;
 
 /**

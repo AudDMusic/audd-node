@@ -4,6 +4,7 @@
  */
 import { AudDSerializationError } from "./errors.js";
 import {
+  asObject,
   parseStreamCallbackMatch,
   parseStreamCallbackNotification,
   type StreamCallbackMatch,
@@ -53,7 +54,7 @@ export function parseCallback(body: unknown): ParsedCallback {
   }
   const r = raw as Record<string, unknown>;
 
-  if ("notification" in r) {
+  if (asObject(r.notification) !== undefined) {
     let notification: StreamCallbackNotification;
     try {
       notification = parseStreamCallbackNotification(r.notification);

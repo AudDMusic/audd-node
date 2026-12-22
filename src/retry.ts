@@ -34,6 +34,10 @@ const HTTP_REQUEST_TIMEOUT = 408;
 const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_SERVER_ERROR_FLOOR = 500;
 
+/** Node's message for a server that hangs up during the TLS handshake; its code is a plain ECONNRESET. */
+const TLS_HANDSHAKE_CUT =
+  "Client network socket disconnected before secure TLS connection was established";
+
 export function defaultPolicy(retryClass: RetryClass): RetryPolicy {
   return {
     retryClass,
@@ -49,10 +53,9 @@ function backoffDelayMs(attempt: number, policy: RetryPolicy): number {
 }
 
 /**
- * `fetch()` raises `TypeError("fetch failed")` when DNS/TCP/TLS failed before
- * the request body finished. AbortError (or DOMException/AbortError) means the
- * caller's AbortSignal fired — could be pre- or post-upload, treated as
- * post-upload conservatively for cost-protection.
+ * AbortError (or DOMException/AbortError) means the caller's AbortSignal
+ * fired — could be pre- or post-upload, treated as post-upload conservatively
+ * for cost-protection.
  */
 function isAbortError(err: unknown): boolean {
   if (err === null || typeof err !== "object") return false;
@@ -60,10 +63,32 @@ function isAbortError(err: unknown): boolean {
   return e.name === "AbortError";
 }
 
-function isPreUploadConnectionError(err: unknown): boolean {
-  if (isAbortError(err)) return false;
-  // Node fetch wraps DNS/TCP/TLS errors as TypeError. Browsers do too.
+/** `fetch()` reports every network failure as a `TypeError`. */
+function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError;
+}
+
+/**
+ * True when the connection was never made, so the server can't have received
+ * the request. The same `TypeError` also reports a connection that broke
+ * after the upload; only its `cause` tells the two apart. Without a cause (in
+ * browsers) the request may have been received, so the answer is no.
+ */
+function isPreUploadConnectionError(err: unknown): boolean {
+  return isNetworkError(err) && failedToConnect((err as { cause?: unknown }).cause);
+}
+
+function failedToConnect(cause: unknown): boolean {
+  if (cause === null || typeof cause !== "object") return false;
+  const c = cause as { code?: unknown; syscall?: unknown; message?: unknown; errors?: unknown };
+  // A host with several addresses: one error for each address that was tried.
+  if (Array.isArray(c.errors)) return c.errors.length > 0 && c.errors.every(failedToConnect);
+  return (
+    c.syscall === "getaddrinfo" ||
+    c.syscall === "connect" ||
+    c.code === "UND_ERR_CONNECT_TIMEOUT" ||
+    c.message === TLS_HANDSHAKE_CUT
+  );
 }
 
 function shouldRetryResponse(resp: HttpResponse, retryClass: RetryClass): boolean {
@@ -87,11 +112,12 @@ function shouldRetryResponse(resp: HttpResponse, retryClass: RetryClass): boolea
 function shouldRetryError(err: unknown, retryClass: RetryClass): boolean {
   switch (retryClass) {
     case "read":
-      // Pre-upload connection errors and post-upload read timeouts are both
-      // safe-ish: idempotent reads can be retried freely.
-      return isPreUploadConnectionError(err) || isAbortError(err);
+      // Idempotent reads can be retried freely, whether or not the server
+      // received the request.
+      return isNetworkError(err) || isAbortError(err);
     case "recognition":
-      // Pre-upload only — explicitly NOT post-upload AbortError (cost protection).
+      // Pre-upload only — explicitly NOT a timeout or a connection that broke
+      // after the upload (cost protection).
       return isPreUploadConnectionError(err);
     case "mutating":
       // Pre-upload only — server-side side-effect may have happened.
