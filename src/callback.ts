@@ -4,6 +4,7 @@
  */
 import { AudDSerializationError } from "./errors.js";
 import {
+  asInteger,
   asObject,
   parseStreamCallbackMatch,
   parseStreamCallbackNotification,
@@ -64,8 +65,8 @@ export function parseCallback(body: unknown): ParsedCallback {
         typeof body === "string" ? body : JSON.stringify(r),
       );
     }
-    const t = r.time;
-    if (typeof t === "number") notification.time = t;
+    const time = asInteger(r.time);
+    if (time !== undefined) notification.time = time;
     return { match: null, notification };
   }
 

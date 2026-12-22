@@ -125,6 +125,17 @@ describe("parseCallback re-export", () => {
     expect(note?.time).toBeUndefined();
   });
 
+  it("the time of a notification is converted like its other numbers", () => {
+    const time = (value: string) =>
+      parseCallback(`{"notification":{"radio_id":3},"time":${value}}`).notification?.time;
+    expect(time("1766358000")).toBe(1766358000);
+    expect(time('"1766358000"')).toBe(1766358000);
+    expect(time("7.9")).toBe(7);
+    for (const value of ["1e999", "-1e999", '"soon"', "null"]) {
+      expect(time(value), value).toBeUndefined();
+    }
+  });
+
   it("a match next to an empty notification field is a match", () => {
     const p = parseCallback('{"notification":null,"result":{"results":[{"title":"T"}]}}');
     expect(p.match?.song?.title).toBe("T");

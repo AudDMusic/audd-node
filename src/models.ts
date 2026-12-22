@@ -80,7 +80,7 @@ function asNumber(v: unknown): number | undefined {
  * truncated toward zero (`8.9` → `8`, `"7.9"` → `7`); booleans map to `0`/`1`.
  * Non-numeric values degrade to `undefined` rather than a misleading `0`.
  */
-function asInteger(v: unknown): number | undefined {
+export function asInteger(v: unknown): number | undefined {
   const n = toFiniteNumber(v);
   return n === undefined ? undefined : Math.trunc(n);
 }
