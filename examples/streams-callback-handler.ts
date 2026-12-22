@@ -25,7 +25,7 @@ app.post("/audd-callback", async (req, res) => {
         \`radio=\${match.radioId}  \${match.song?.artist ?? "?"} - \${match.song?.title ?? "?"}  score=\${match.song?.score ?? "?"}\`,
       );
       for (const alt of match.alternatives) {
-        // Alternatives may be variant catalog releases — different artist/title.
+        // Other candidates for the same play, sometimes with a different artist or title.
         console.log(\`  alt: \${alt.artist} - \${alt.title}\`);
       }
     } else if (notification) {
