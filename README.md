@@ -220,11 +220,11 @@ const audd = new AudD("...token...", {
 });
 ```
 
-A call is tried again when no connection could be made. A recognition is
-also tried again after an HTTP 5xx answer, and each retry sends the audio
-again: with `maxRetries: 1`, every call is sent once. After a timeout, or
-when the connection breaks after the audio was sent, a recognition isn't
-sent again, because the server may already have it.
+A call is tried again when the connection fails. A recognition is also
+tried again after an HTTP 5xx answer. A connection can also break after the
+audio was sent, and a 5xx arrives after the upload, so a retry can send the
+audio again: with `maxRetries: 1`, every call is sent once. After a timeout,
+a recognition isn't sent again, because the server may already have the audio.
 
 A custom `fetch` replaces the SDK's transport. On Node, the built-in
 `fetch` stops waiting for a response after 5 minutes unless its undici
