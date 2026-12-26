@@ -220,11 +220,11 @@ const audd = new AudD("...token...", {
 });
 ```
 
-A call is tried again when the connection fails. A recognition is also
-tried again after an HTTP 5xx answer. A connection can also break after the
-audio was sent, and a 5xx arrives after the upload, so a retry can send the
-audio again: with `maxRetries: 1`, every call is sent once. After a timeout,
-a recognition isn't sent again, because the server may already have the audio.
+A call is tried again when no connection could be made. A recognition is
+also tried again after an HTTP 5xx answer, and each retry sends the audio
+again: with `maxRetries: 1`, every call is sent once. After a timeout, or
+when the connection breaks after the audio was sent, a recognition isn't
+sent again, because the server may already have it.
 
 A custom `fetch` replaces the SDK's transport. On Node, the built-in
 `fetch` stops waiting for a response after 5 minutes unless its undici
@@ -276,7 +276,8 @@ const streams = await audd.streams.list();
 Drop `handleCallback` into any HTTP handler — Express, Fastify, Hono,
 or the bare `node:http` module. It duck-types the request: a Web
 `Request`, a Node `IncomingMessage`, or a framework request whose body
-has already been parsed all work without configuration.
+has already been parsed all work without configuration. It reads at most
+1 MiB of a body, and it throws an `AudDSerializationError` for a larger one.
 
 ```ts
 import express from "express";
