@@ -64,6 +64,9 @@ export function addReturnToUrl(
   return u.toString();
 }
 
+/** The most that {@link handleCallback} reads of a body, in bytes. A callback is much smaller. */
+const MAX_CALLBACK_BODY_BYTES = 1024 * 1024;
+
 /**
  * Minimum shape we accept from a "request-like" object: anything that exposes
  * a `body` (already-parsed-or-stringified JSON), or that is itself a stream we
@@ -86,18 +89,23 @@ type CallbackRequestLike =
  * request. Picks the right strategy by duck-typing:
  *
  * 1. If the request exposes a `text()` method (Web `Request`, `fetch` body),
- *    awaits it and parses the resulting string.
+ *    reads its text and parses the resulting string.
  * 2. Otherwise, if the request has a `body` property that's already an object
  *    (Express/Fastify/Hono with a JSON middleware) or string, parses that
  *    directly without touching the underlying stream.
  * 3. Otherwise, treats the request as an async-iterable of chunks
  *    (`http.IncomingMessage`) and concatenates the body before parsing.
  *
- * Throws {@link AudDSerializationError} on any parse failure.
+ * It reads at most 1 MiB of the body. Throws {@link AudDSerializationError} on
+ * any parse failure, and for a larger body, without reading it further.
  */
 export async function handleCallback(req: CallbackRequestLike): Promise<ParsedCallback> {
   // 1. Web Request / Response-like — has a text() method.
   if (typeof (req as { text?: unknown }).text === "function") {
+    const { body, bodyUsed } = req as { body?: unknown; bodyUsed?: unknown };
+    if (bodyUsed === false && isAsyncIterable(body)) {
+      return parseCallback(await drainAsyncIterable(body));
+    }
     const text = await (req as { text: () => Promise<string> }).text();
     return parseCallback(text);
   }
@@ -108,15 +116,8 @@ export async function handleCallback(req: CallbackRequestLike): Promise<ParsedCa
     const body = reqRecord.body;
     // If body is itself a readable stream (e.g. raw express without
     // express.json()), fall through to the streaming path below.
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      Symbol.asyncIterator in (body as object) &&
-      // Plain Buffer/Uint8Array also has Symbol.iterator — accept those by value.
-      !(body instanceof Uint8Array)
-    ) {
-      // Streamed body — drain it.
-      return parseCallback(await drainAsyncIterable(body as AsyncIterable<unknown>));
+    if (isAsyncIterable(body)) {
+      return parseCallback(await drainAsyncIterable(body));
     }
     if (body instanceof Uint8Array) {
       return parseCallback(new TextDecoder().decode(body));
@@ -125,8 +126,8 @@ export async function handleCallback(req: CallbackRequestLike): Promise<ParsedCa
   }
 
   // 3. The request is itself an async-iterable (http.IncomingMessage).
-  if (typeof req === "object" && req !== null && Symbol.asyncIterator in req) {
-    return parseCallback(await drainAsyncIterable(req as AsyncIterable<unknown>));
+  if (isAsyncIterable(req)) {
+    return parseCallback(await drainAsyncIterable(req));
   }
 
   throw new AudDSerializationError(
@@ -134,29 +135,23 @@ export async function handleCallback(req: CallbackRequestLike): Promise<ParsedCa
   );
 }
 
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
+}
+
 async function drainAsyncIterable(it: AsyncIterable<unknown>): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let stringBuf = "";
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
   for await (const chunk of it) {
-    if (typeof chunk === "string") {
-      stringBuf += chunk;
-    } else if (chunk instanceof Uint8Array) {
-      chunks.push(chunk);
-    } else if (chunk !== null && chunk !== undefined) {
-      // Best-effort fallback — Node's stream/consumers can yield Buffer-likes.
-      stringBuf += String(chunk);
+    if (chunk === null || chunk === undefined) continue;
+    const bytes = chunk instanceof Uint8Array ? chunk : encoder.encode(String(chunk));
+    size += bytes.byteLength;
+    if (size > MAX_CALLBACK_BODY_BYTES) {
+      throw new AudDSerializationError("callback body is larger than 1 MiB");
     }
+    text += decoder.decode(bytes, { stream: true }); // a letter can be split between two chunks
   }
-  if (chunks.length > 0) {
-    let total = 0;
-    for (const c of chunks) total += c.byteLength;
-    const merged = new Uint8Array(total);
-    let offset = 0;
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
-    }
-    stringBuf = new TextDecoder().decode(merged) + stringBuf;
-  }
-  return stringBuf;
+  return text + decoder.decode();
 }
