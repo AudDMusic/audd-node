@@ -17,6 +17,9 @@ import type { FormFieldValue } from "./http.js";
 
 /** A larger file isn't read into memory: it's sent from the disk in parts. */
 const READ_AT_ONCE_BYTES = 20_000_000;
+const PART_BYTES = 250_000;
+
+const FILE_TYPE = { type: "application/octet-stream" };
 
 /**
  * Audio source the caller passes to `recognize` / `recognizeEnterprise` /
@@ -50,12 +53,71 @@ function isNodeRuntime(): boolean {
   );
 }
 
-async function openFile(filePath: string): Promise<Blob | Uint8Array<ArrayBuffer>> {
+async function openFile(filePath: string): Promise<File> {
+  const name = path.basename(filePath);
   const { size } = await fs.promises.stat(filePath);
-  // Some runtimes with Node's file system functions don't have openAsBlob.
-  const openAsBlob = fs.openAsBlob as typeof fs.openAsBlob | undefined;
-  if (size > READ_AT_ONCE_BYTES && openAsBlob !== undefined) return openAsBlob(filePath);
-  return new Uint8Array(await fs.promises.readFile(filePath));
+  if (size > READ_AT_ONCE_BYTES) {
+    if (await streamsAreSent()) return streamedFile(name, size, () => readInParts(filePath, size));
+    // Some runtimes with Node's file system functions don't have openAsBlob.
+    const openAsBlob = fs.openAsBlob as typeof fs.openAsBlob | undefined;
+    if (openAsBlob !== undefined) return new File([await openAsBlob(filePath)], name, FILE_TYPE);
+  }
+  return new File([new Uint8Array(await fs.promises.readFile(filePath))], name, FILE_TYPE);
+}
+
+/**
+ * A File with the content of a stream. `fs.openAsBlob` isn't enough: with
+ * some versions of Node.js, its Blob has the wrong size for a file of 4 GiB or
+ * more, and an upload hangs if the file changes in the meantime.
+ */
+function streamedFile(name: string, size: number, open: () => ReadableStream<Uint8Array>): File {
+  return Object.defineProperties(new File([], name, FILE_TYPE), {
+    size: { value: size },
+    stream: { value: open },
+  });
+}
+
+/** The first `size` bytes of a file. */
+function readInParts(filePath: string, size: number): ReadableStream<Uint8Array> {
+  let position = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      // With some versions of Node.js, an error of this stream would end the
+      // program. If bytes are missing, the request fails anyway.
+      const part = await readPart(filePath, position, Math.min(size - position, PART_BYTES)).catch(
+        () => new Uint8Array(0),
+      );
+      position += part.length;
+      if (part.length > 0) controller.enqueue(part);
+      if (part.length === 0 || position === size) controller.close();
+    },
+  });
+}
+
+/**
+ * Opens the file only for this part: `fetch` doesn't tell a stream when the
+ * upload is cancelled or breaks off, so a file that's kept open would stay open.
+ */
+async function readPart(filePath: string, position: number, length: number): Promise<Uint8Array> {
+  const file = await fs.promises.open(filePath);
+  try {
+    const { buffer, bytesRead } = await file.read(new Uint8Array(length), 0, length, position);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
+let streamsAreSentHere: Promise<boolean> | undefined;
+
+/** Whether FormData sends what the `stream` of a File gives. Otherwise, the file would arrive empty. */
+function streamsAreSent(): Promise<boolean> {
+  streamsAreSentHere ??= (async () => {
+    const form = new FormData();
+    form.set("file", streamedFile("a", 1, () => new Blob(["b"]).stream()));
+    return (await new Response(form).text()).includes("\r\n\r\nb\r\n");
+  })().catch(() => false);
+  return streamsAreSentHere;
 }
 
 /**
@@ -94,13 +156,7 @@ export function prepareSource(source: Source): SourceReopener {
       );
     }
     const filePath = source;
-    const filename = path.basename(filePath);
-    return async () => {
-      const file = new File([await openFile(filePath)], filename, {
-        type: "application/octet-stream",
-      });
-      return { fields: { file }, isMultipart: true };
-    };
+    return async () => ({ fields: { file: await openFile(filePath) }, isMultipart: true });
   }
 
   if (source instanceof URL) {

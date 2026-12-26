@@ -2,7 +2,16 @@
  * Long recordings are large files. They are sent from the disk in parts, so
  * the program doesn't need as much memory as the recording is large.
  */
-import { appendFileSync, mkdtempSync, openAsBlob, rmSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  openAsBlob,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -33,6 +42,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
   rmSync(folder, { recursive: true, force: true });
 });
+
+/** How often this program has the file open. */
+function timesOpen(): number {
+  return readdirSync("/proc/self/fd").filter((fd) => {
+    try {
+      return readlinkSync(`/proc/self/fd/${fd}`) === file;
+    } catch {
+      return false;
+    }
+  }).length;
+}
 
 /** Sends the source to a local server: the bytes that arrived in each request, and the most memory for buffers. */
 async function send(source: string | Blob, failures = 0): Promise<{ arrived: number[]; most: number }> {
@@ -90,29 +110,65 @@ describe("a long recording", () => {
     expect(arrived[1]).toBe(arrived[0]);
   });
 
-  it("that changes while it's sent is an error, and isn't sent again", async () => {
+  /** Changes the file as soon as the first bytes of it have arrived. */
+  async function sendWhile(change: () => void): Promise<{ result: unknown; announced: number; arrived: number; requests: number }> {
     let requests = 0;
-    const server = http.createServer((req) => {
+    let announced = 0;
+    let arrived = 0;
+    const server = http.createServer((req, res) => {
       requests++;
-      req.once("data", () => appendFileSync(file, "more"));
+      announced = Number(req.headers["content-length"]);
+      req.once("data", change);
+      req.on("data", (part: Buffer) => (arrived += part.length));
       req.on("error", () => undefined); // the SDK ends the connection
-      req.resume();
+      req.on("end", () => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ status: "success", result: [] }));
+      });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", (_input: RequestInfo | URL, init?: RequestInit) =>
-      realFetch(`http://127.0.0.1:${String(port)}/`, init),
-    );
-    try {
-      const audd = new AudD({ apiToken: "t", backoffFactorMs: 1 });
-      const error = await audd.recognizeEnterprise(file, { limit: 1 }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(AudDConnectionError);
-      expect(requests).toBe(1);
-    } finally {
-      server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
-    }
+    const audd = new AudD({
+      apiToken: "t",
+      backoffFactorMs: 1,
+      fetch: (_input, init) => realFetch(`http://127.0.0.1:${String(port)}/`, init),
+    });
+    const result = await audd.recognizeEnterprise(file, { limit: 1 }).catch((e: unknown) => e);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    return { result, announced, arrived, requests };
+  }
+
+  it("that grows while it's sent is sent as it was", async () => {
+    const { result, announced, arrived } = await sendWhile(() => {
+      appendFileSync(file, "more");
+    });
+    expect(result).toEqual([]);
+    expect(announced).toBeGreaterThan(SIZE);
+    expect(arrived).toBe(announced);
+  });
+
+  it.each([
+    ["gets shorter", (): void => { truncateSync(file, 1000); }],
+    ["is deleted", (): void => { rmSync(file); }],
+  ])("that %s while it's sent is an error, and isn't sent again", async (_name, change) => {
+    const { result, requests } = await sendWhile(change);
+    expect(result).toBeInstanceOf(AudDConnectionError);
+    expect(requests).toBe(1);
+  });
+
+  it("is sent as a Blob of the file where FormData doesn't use the stream of a File", async () => {
+    vi.resetModules();
+    vi.stubGlobal("Response", class {
+      text = (): Promise<string> => Promise.resolve("an empty file");
+    });
+    const other = await import("../src/source.js");
+    const sent = (await other.prepareSource(file)()).fields["file"] as File;
+    expect(Object.keys(Object.getOwnPropertyDescriptors(sent))).not.toContain("stream");
+    expect(sent.size).toBe(SIZE);
+    expect(sent.name).toBe("show.wav");
+    expect(await sent.slice(0, 4).text()).toBe("RIFF");
   });
 
   it("isn't sent to another server after a redirect", async () => {
@@ -142,6 +198,47 @@ describe("a long recording", () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it.runIf(process.platform === "linux").each([SIZE, 5_000_000_000])(
+    "of %i bytes doesn't stay open after a cancelled upload",
+    async (size) => {
+      truncateSync(file, size);
+      const cancel = new AbortController();
+      const server = http.createServer((req) => {
+        req.once("data", () => {
+          req.pause();
+          setTimeout(() => {
+            cancel.abort();
+          }, 100);
+        });
+        req.on("error", () => undefined);
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      const realFetch = globalThis.fetch;
+      const audd = new AudD({
+        apiToken: "t",
+        fetch: (_input, init) => realFetch(`http://127.0.0.1:${String(port)}/`, init),
+      });
+      await expect(audd.recognizeEnterprise(file, { signal: cancel.signal })).rejects.toThrow("cancelled");
+      collectGarbage();
+      await vi.waitFor(() => {
+        expect(timesOpen()).toBe(0);
+      });
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  );
+
+  it("of 4 GiB is sent completely, without keeping it in the memory", { timeout: 90_000 }, async () => {
+    const size = 2 ** 32; // with some versions of Node.js, a Blob of such a file has the size 0
+    truncateSync(file, size);
+    const { arrived, most } = await send(file);
+    const around = (arrived[0] ?? 0) - size; // the other fields and the headers of the parts
+    expect(around).toBeGreaterThan(0);
+    expect(around).toBeLessThan(2000);
+    expect(most).toBeLessThan(SIZE);
   });
 
   it("keeps its name", async () => {
