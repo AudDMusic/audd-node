@@ -1,6 +1,6 @@
 /**
- * Typed models. Forward-compatible: each model captures unknown keys into
- * `extras`, mirroring audd-python's Pydantic `extra="allow"` pattern.
+ * Typed models. Each model keeps the fields outside the typed surface in
+ * `extras`.
  */
 
 function pickExtras(

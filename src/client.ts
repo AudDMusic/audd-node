@@ -92,8 +92,8 @@ export interface RecognizeOptions {
    */
   signal?: AbortSignal;
   /**
-   * Additional form fields the typed options don't cover — undocumented
-   * parameters, beta features. Typed options win on collision.
+   * Additional form fields the typed options don't cover. Typed options win
+   * on collision.
    */
   extraParameters?: Record<string, string>;
 }
@@ -184,7 +184,7 @@ function maybeWarnAndStrip(body: MaybeError): void {
 
 /**
  * Inspect a response, raise typed errors for obvious failures, else return
- * the body dict. Mirror of `audd-python` `_decode_or_raise`.
+ * the body dict.
  *
  * Distinguishes:
  * - non-2xx HTTP with non-JSON body → AudDServerError (preserves status)

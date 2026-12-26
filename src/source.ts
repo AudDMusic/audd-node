@@ -8,9 +8,7 @@
  * exhausted stream / spent buffer.
  *
  * Specifically: `fetch()` does NOT auto-rewind a `Blob` constructed over a
- * stream once the body is consumed; the re-opener pattern is mandatory in
- * Node/browsers (the audd-python C1 review note discusses this — Python's
- * httpx auto-seeks; ours doesn't always).
+ * stream once the body is consumed, so each attempt needs a fresh one.
  */
 
 import { promises as fsPromises, statSync } from "node:fs";
