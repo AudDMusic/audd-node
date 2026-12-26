@@ -163,7 +163,13 @@ export class HttpClient {
       // `TypeError: fetch failed`. A custom `fetch` brings its own transport.
       if (this.builtinFetch && effectiveTimeoutMs > UNDICI_DEFAULT_TIMEOUT_MS) {
         const dispatcher = getUntimedDispatcher();
-        if (dispatcher !== undefined) fetchInit.dispatcher = dispatcher;
+        if (dispatcher !== undefined) {
+          fetchInit.dispatcher = dispatcher;
+          // By default, undici keeps a copy of everything it has sent, to send
+          // it again after a redirect: for a long recording, that's the whole
+          // file in memory. So here, a redirect is an error.
+          fetchInit.redirect = "error";
+        }
       }
       const response = await this.fetchImpl(url, fetchInit);
       const text = await response.text();

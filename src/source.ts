@@ -11,9 +11,12 @@
  * stream once the body is consumed, so each attempt needs a fresh one.
  */
 
-import { promises as fsPromises, statSync } from "node:fs";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { FormFieldValue } from "./http.js";
+
+/** A larger file isn't read into memory: it's sent from the disk in parts. */
+const READ_AT_ONCE_BYTES = 20_000_000;
 
 /**
  * Audio source the caller passes to `recognize` / `recognizeEnterprise` /
@@ -47,6 +50,14 @@ function isNodeRuntime(): boolean {
   );
 }
 
+async function openFile(filePath: string): Promise<Blob | Uint8Array<ArrayBuffer>> {
+  const { size } = await fs.promises.stat(filePath);
+  // Some runtimes with Node's file system functions don't have openAsBlob.
+  const openAsBlob = fs.openAsBlob as typeof fs.openAsBlob | undefined;
+  if (size > READ_AT_ONCE_BYTES && openAsBlob !== undefined) return openAsBlob(filePath);
+  return new Uint8Array(await fs.promises.readFile(filePath));
+}
+
 /**
  * Inspect a source and return a re-opener.
  *
@@ -71,7 +82,7 @@ export function prepareSource(source: Source): SourceReopener {
     // treated as a path that fails much later with a less-actionable error.
     let exists = false;
     try {
-      exists = statSync(source).isFile();
+      exists = fs.statSync(source).isFile();
     } catch {
       exists = false;
     }
@@ -85,11 +96,9 @@ export function prepareSource(source: Source): SourceReopener {
     const filePath = source;
     const filename = path.basename(filePath);
     return async () => {
-      const buf = await fsPromises.readFile(filePath);
-      const blob = new Blob([new Uint8Array(buf)], {
+      const file = new File([await openFile(filePath)], filename, {
         type: "application/octet-stream",
       });
-      const file = new File([blob], filename, { type: "application/octet-stream" });
       return { fields: { file }, isMultipart: true };
     };
   }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repository is the official TypeScript / Node.js SDK for the AudD music recognition API, published on npm as `@audd/sdk`. It wraps the HTTP API (`https://api.audd.io/`, `https://enterprise.audd.io/`): recognition, enterprise recognition of long files, streams and longpoll, custom catalog uploads.
+This repository is the official TypeScript / Node.js SDK for the AudD music recognition API, published on npm as `@audd/sdk`. It wraps the API (`https://api.audd.io/`, `https://enterprise.audd.io/`): recognition, enterprise recognition of long files, streams and longpoll, custom catalog uploads.
 
 ## Layout
 
