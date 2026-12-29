@@ -10,8 +10,32 @@ import {
 import { emitAround, type OnEventHook } from "./events.js";
 import type { HttpClient } from "./http.js";
 import { startLongpoll, type LongpollPoll } from "./longpollCore.js";
-import { asObject, parseStream, type Stream } from "./models.js";
+import {
+  asObject,
+  parseStream,
+  parseStreamPlaysPage,
+  parseStreamReport,
+  type Stream,
+  type StreamPlay,
+  type StreamPlaysPage,
+  type StreamReportRow,
+} from "./models.js";
 import { runRetried, type RetryPolicy } from "./retry.js";
+import {
+  nextPageFields,
+  parseReportFile,
+  playsPageFields,
+  playsRequests,
+  PLAYS_TIMEOUT_MS,
+  reportFields,
+  REPORT_TIMEOUT_MS,
+  type Fields,
+  type StreamPlaysOptions,
+  type StreamPlaysPageOptions,
+  type StreamReportFile,
+  type StreamReportFileOptions,
+  type StreamReportOptions,
+} from "./streamHistory.js";
 import type { ParsedCallback } from "./helpers.js";
 
 const API_BASE = "https://api.audd.io";
@@ -117,12 +141,13 @@ export class Streams {
 
   private async post(
     path: string,
-    fields: Record<string, string | undefined>,
+    fields: Fields,
     policy: RetryPolicy,
+    opts: { timeoutMs?: number } = {},
   ): Promise<unknown> {
     const url = `${API_BASE}/${path}/`;
     const resp = await emitAround(this.onEvent, path, url, () =>
-      runRetried(() => this.http.postForm(url, fields), policy),
+      runRetried(() => this.http.postForm(url, fields, opts), policy),
     );
     return decodeSuccess(resp.jsonBody, resp.httpStatus, resp.requestId);
   }
@@ -183,6 +208,84 @@ export class Streams {
     if (!Array.isArray(result)) return [];
     // Skip wrong-typed entries instead of failing the whole list.
     return result.filter((x) => asObject(x) !== undefined).map(parseStream);
+  }
+
+  /**
+   * All the plays of your streams in a time range, one after another.
+   *
+   * AudD stores the plays of all streams for 13 months, if the account has a
+   * callback URL (the first ones are from December 19, 2026). The range can be
+   * of any length. The pages are requested while you iterate:
+   *
+   * ```ts
+   * const fromTime = new Date("2026-12-20");
+   * const toTime = new Date("2026-12-21");
+   * for await (const play of audd.streams.plays({ radioId: 7, fromTime, toTime })) {
+   *   console.log(play.timestamp, play.song.artist, "—", play.song.title);
+   * }
+   * ```
+   */
+  plays(opts: StreamPlaysOptions = {}): AsyncGenerator<StreamPlay, void> {
+    // Wrong options are reported here: the generator runs only when the first play is read.
+    return this.allPlays(playsRequests(opts));
+  }
+
+  private async *allPlays(requests: Fields[]): AsyncGenerator<StreamPlay, void> {
+    for (let fields of requests) {
+      for (;;) {
+        const page = await this.getPlays(fields);
+        yield* page.plays;
+        if (page.nextCursor === undefined) break;
+        fields = nextPageFields(fields, page.nextCursor);
+      }
+    }
+  }
+
+  /**
+   * One page of the plays of your streams. See {@link Streams.plays}, which
+   * gets all the pages.
+   *
+   * For the next page, pass `cursor: page.nextCursor`. The time range can be up
+   * to 92 days long here.
+   */
+  async playsPage(opts: StreamPlaysPageOptions = {}): Promise<StreamPlaysPage> {
+    return this.getPlays(playsPageFields(opts));
+  }
+
+  private async getPlays(fields: Fields): Promise<StreamPlaysPage> {
+    return parseStreamPlaysPage(
+      await this.post("getStreamPlays", fields, this.readPolicy, { timeoutMs: PLAYS_TIMEOUT_MS }),
+    );
+  }
+
+  /** How often each song was played, as rows. */
+  async report(opts: StreamReportOptions): Promise<StreamReportRow[]> {
+    return parseStreamReport(
+      await this.post("getStreamReport", reportFields(opts), this.readPolicy, {
+        timeoutMs: REPORT_TIMEOUT_MS,
+      }),
+    );
+  }
+
+  /**
+   * The same report as {@link Streams.report} as a CSV or Excel file:
+   *
+   * ```ts
+   * const file = await audd.streams.reportFile({ fromTime, toTime, format: "xlsx" });
+   * await writeFile(file.filename, file.content); // from "node:fs/promises"
+   * ```
+   */
+  async reportFile(opts: StreamReportFileOptions): Promise<StreamReportFile> {
+    const url = `${API_BASE}/getStreamReport/`;
+    const fields = { ...reportFields(opts), format: opts.format };
+    const resp = await emitAround(this.onEvent, "getStreamReport", url, () =>
+      runRetried(
+        () => this.http.postForFile(url, fields, { timeoutMs: REPORT_TIMEOUT_MS }),
+        this.readPolicy,
+      ),
+    );
+    if (resp.jsonBody !== null) decodeSuccess(resp.jsonBody, resp.httpStatus, resp.requestId);
+    return parseReportFile(resp, opts.format);
   }
 
   /** Compute the 9-char longpoll category locally — pure, no network. */

@@ -4,7 +4,8 @@ import type { HttpResponse } from "./http.js";
 /**
  * Cost-aware retry classes.
  *
- * - READ        — idempotent reads (`streams.list`, `streams.getCallbackUrl`):
+ * - READ        — idempotent reads (`streams.list`, `streams.getCallbackUrl`,
+ *                 `streams.plays`, `streams.report`, …):
  *                 retry on 408/429/5xx + any connection error.
  * - RECOGNITION — `recognize`, `recognizeEnterprise`, `advanced.findLyrics`:
  *                 retry on pre-upload connection failures + 5xx.

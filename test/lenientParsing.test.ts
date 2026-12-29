@@ -92,6 +92,89 @@ describe("lenient parsing — streams.list", () => {
   });
 });
 
+describe("lenient parsing — stored plays and airplay reports", () => {
+  it("converts or empties wrong-typed fields of a play, and never drops the play", async () => {
+    const odd = {
+      play_id: 5,
+      start_time: "1797762703",
+      radio_id: "7",
+      timestamp: 1,
+      play_length: "long",
+      results: ["no song", { score: "87", artist: 50, title: ["x"] }],
+      new_field: { a: 1 },
+    };
+    const result = { plays: ["no play", odd, null, { play_id: "pl_1" }], next_cursor: 12, more: true };
+    const audd = new AudD({ apiToken: "t", fetch: jsonResponses({ status: "success", result }) });
+    const page = await audd.streams.playsPage();
+    expect(page.nextCursor).toBe("12");
+    expect(page.extras).toEqual({ more: true });
+    expect(page.rawResponse).toEqual(result);
+    expect(page.plays).toHaveLength(2);
+    expect(page.plays[0]).toMatchObject({
+      playId: "5",
+      startTime: 1797762703,
+      radioId: 7,
+      timestamp: "1",
+      playLength: undefined,
+      song: { score: 87, artist: "50", title: undefined },
+      alternatives: [],
+      rawResponse: odd,
+    });
+    expect(page.plays[0]?.extras).toEqual({ new_field: { a: 1 } });
+    // A play without a song has an empty one.
+    expect(page.plays[1]?.playId).toBe("pl_1");
+    expect(page.plays[1]?.song.extras).toEqual({});
+    expect(page.plays[1]?.song.artist).toBeUndefined();
+  });
+
+  it("a wrong-typed page has no plays and is the last one", async () => {
+    const fetch = jsonResponses(
+      { status: "success", result: { plays: "none", next_cursor: null } },
+      { status: "success", result: { plays: [], next_cursor: "" } },
+      { status: "success", result: { plays: [], next_cursor: ["x"] } },
+      { status: "success", result: null },
+    );
+    const { streams } = new AudD({ apiToken: "t", fetch });
+    for (let i = 0; i < 4; i++) {
+      const page = await streams.playsPage();
+      expect(page.plays).toEqual([]);
+      expect(page.nextCursor).toBeUndefined();
+    }
+  });
+
+  it("converts or empties wrong-typed fields of a report row", async () => {
+    const odd = { radio_id: "7", artist: 50, plays: "3", play_length: null, audio_id: "x", new_field: 1 };
+    const fetch = jsonResponses(
+      { status: "success", result: { rows: [odd, "no row", {}] } },
+      { status: "success", result: { rows: "none" } },
+      { status: "success", result: [] },
+    );
+    const { streams } = new AudD({ apiToken: "t", fetch });
+    const range = { fromTime: 0, toTime: 1 };
+    const empty = {
+      radioId: undefined,
+      date: undefined,
+      artist: "",
+      title: "",
+      album: "",
+      label: "",
+      isrc: "",
+      upc: "",
+      audioId: undefined,
+      plays: 0,
+      playLength: 0,
+      extras: {},
+      rawResponse: {},
+    };
+    expect(await streams.report(range)).toEqual([
+      { ...empty, radioId: 7, artist: "50", plays: 3, extras: { new_field: 1 }, rawResponse: odd },
+      empty,
+    ]);
+    expect(await streams.report(range)).toEqual([]);
+    expect(await streams.report(range)).toEqual([]);
+  });
+});
+
 describe("lenient parsing — scalar coercion", () => {
   describe("wrong-typed → string (canonical rendering)", () => {
     it("coerces a number to its canonical string, not dropped", () => {

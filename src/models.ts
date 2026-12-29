@@ -32,6 +32,11 @@ function asObjectLenient(raw: unknown): Record<string, unknown> {
   return asObject(raw) ?? {};
 }
 
+/** The objects of an array in a response. Wrong-typed entries are skipped. */
+function objectsIn(raw: unknown): Record<string, unknown>[] {
+  return Array.isArray(raw) ? raw.filter((x) => asObject(x) !== undefined) : [];
+}
+
 /**
  * Coerce a scalar response field to a `string`. Wrong-typed-but-convertible
  * values are rendered rather than dropped: numbers and booleans become their
@@ -645,6 +650,113 @@ export function parseStreamCallbackMatch(raw: unknown): StreamCallbackMatch {
     extras: pickExtras(r, STREAM_CALLBACK_MATCH_KEYS),
     rawResponse: r,
   };
+}
+
+/**
+ * One stored play of a song on a stream: what the callback for it had, plus
+ * `playId` and `startTime`.
+ */
+export interface StreamPlay extends StreamCallbackMatch {
+  /** The ID of the play. It's the same in every request, so you can use it as a key. */
+  playId?: string | undefined;
+  /** When the play started, in seconds since 1970. `timestamp` has the same time as text. */
+  startTime?: number | undefined;
+  /** In seconds. `undefined` for streams with `callbacks: "before"`. */
+  playLength?: number | undefined;
+  /** Top match. */
+  song: StreamCallbackSong;
+}
+
+const STREAM_PLAY_KEYS = [...STREAM_CALLBACK_MATCH_KEYS, "play_id", "start_time"] as const;
+
+function parseStreamPlay(raw: Record<string, unknown>): StreamPlay {
+  const match = parseStreamCallbackMatch(raw);
+  return {
+    playId: asString(raw.play_id),
+    startTime: asInteger(raw.start_time),
+    ...match,
+    song: match.song ?? parseStreamCallbackSong({}),
+    extras: pickExtras(raw, STREAM_PLAY_KEYS),
+  };
+}
+
+/** One page of stored plays. */
+export interface StreamPlaysPage {
+  plays: StreamPlay[];
+  /** Pass it as `cursor` to get the next page. `undefined` on the last page. */
+  nextCursor?: string | undefined;
+  extras: Record<string, unknown>;
+  rawResponse: Record<string, unknown>;
+}
+
+export function parseStreamPlaysPage(raw: unknown): StreamPlaysPage {
+  const r = asObjectLenient(raw);
+  return {
+    plays: objectsIn(r.plays).map(parseStreamPlay),
+    nextCursor: asString(r.next_cursor) || undefined,
+    extras: pickExtras(r, ["plays", "next_cursor"]),
+    rawResponse: r,
+  };
+}
+
+/**
+ * How often one song was played. Which fields are set depends on `groupBy`;
+ * a text without a value is `""`.
+ */
+export interface StreamReportRow {
+  /** The stream, if the report is grouped by stream. */
+  radioId?: number | undefined;
+  /** The day (`YYYY-MM-DD`) in the time zone of the report, if it is grouped by day. */
+  date?: string | undefined;
+  artist: string;
+  title: string;
+  album: string;
+  label: string;
+  isrc: string;
+  upc: string;
+  /** Set only for songs from your custom catalog. */
+  audioId?: number | undefined;
+  plays: number;
+  /**
+   * For how long the song was played in all of these plays together, in
+   * seconds. Plays without a length count as 0, for example all plays of
+   * streams with `callbacks: "before"`.
+   */
+  playLength: number;
+  extras: Record<string, unknown>;
+  rawResponse: Record<string, unknown>;
+}
+
+const STREAM_REPORT_ROW_KEYS = [
+  "radio_id",
+  "date",
+  "artist",
+  "title",
+  "album",
+  "label",
+  "isrc",
+  "upc",
+  "audio_id",
+  "plays",
+  "play_length",
+] as const;
+
+export function parseStreamReport(raw: unknown): StreamReportRow[] {
+  return objectsIn(asObjectLenient(raw).rows).map((r) => ({
+    radioId: asInteger(r.radio_id),
+    date: asString(r.date),
+    artist: asString(r.artist) ?? "",
+    title: asString(r.title) ?? "",
+    album: asString(r.album) ?? "",
+    label: asString(r.label) ?? "",
+    isrc: asString(r.isrc) ?? "",
+    upc: asString(r.upc) ?? "",
+    audioId: asInteger(r.audio_id),
+    plays: asInteger(r.plays) ?? 0,
+    playLength: asInteger(r.play_length) ?? 0,
+    extras: pickExtras(r, STREAM_REPORT_ROW_KEYS),
+    rawResponse: r,
+  }));
 }
 
 export interface StreamCallbackNotification {

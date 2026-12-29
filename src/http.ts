@@ -8,6 +8,20 @@ export interface HttpResponse {
   rawText: string;
 }
 
+/**
+ * `Uint8Array<ArrayBuffer>`, which `new Response()` and `new Blob()` ask for,
+ * in a form that TypeScript before 5.7 understands, too.
+ */
+export type Bytes = ReturnType<Uint8Array["slice"]>;
+
+/** The answer to {@link HttpClient.postForFile}. */
+export interface FileResponse extends HttpResponse {
+  /** The file. `undefined` when the answer is something else, such as an error. */
+  content?: Bytes;
+  contentType: string;
+  contentDisposition: string;
+}
+
 export type FetchLike = typeof globalThis.fetch;
 
 export interface HttpClientOptions {
@@ -78,7 +92,43 @@ function getUntimedDispatcher(): UndiciDispatcher | undefined {
  * Form-data field value. Strings go through directly; Blob carries binary
  * payloads with a filename when constructed via `new File()`.
  */
-export type FormFieldValue = string | Blob | undefined;
+export type FormFieldValue = string | number | Blob | undefined;
+
+async function readJson(response: Response): Promise<HttpResponse> {
+  const text = await response.text();
+  let json: unknown = null;
+  if (text !== "") {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+  return {
+    jsonBody: json,
+    httpStatus: response.status,
+    requestId: response.headers.get("x-request-id"),
+    rawText: text,
+  };
+}
+
+async function readFile(response: Response): Promise<FileResponse> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const contentDisposition = response.headers.get("content-disposition") ?? "";
+  // The API's errors are JSON here, too. A web page is from a proxy, or a network's sign-in page.
+  if (!response.ok || /^($|application\/json|text\/html)/i.test(contentType)) {
+    return { ...(await readJson(response)), contentType, contentDisposition };
+  }
+  return {
+    jsonBody: null,
+    httpStatus: response.status,
+    requestId: response.headers.get("x-request-id"),
+    rawText: "",
+    content: new Uint8Array(await response.arrayBuffer()),
+    contentType,
+    contentDisposition,
+  };
+}
 
 export class HttpClient {
   private apiToken: string;
@@ -104,13 +154,26 @@ export class HttpClient {
     fields: Record<string, FormFieldValue>,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<HttpResponse> {
+    return this.send(url, { method: "POST", body: this.form(fields) }, opts, readJson);
+  }
+
+  /** Like {@link postForm}, for a request that is answered with a file. */
+  async postForFile(
+    url: string,
+    fields: Record<string, FormFieldValue>,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<FileResponse> {
+    return this.send(url, { method: "POST", body: this.form(fields) }, opts, readFile);
+  }
+
+  private form(fields: Record<string, FormFieldValue>): FormData {
     const form = new FormData();
     form.set("api_token", this.apiToken);
     for (const [k, v] of Object.entries(fields)) {
       if (v === undefined) continue;
-      form.set(k, v);
+      form.set(k, typeof v === "number" ? String(v) : v);
     }
-    return this.send(url, { method: "POST", body: form }, opts);
+    return form;
   }
 
   /**
@@ -128,14 +191,15 @@ export class HttpClient {
       if (v === undefined) continue;
       u.searchParams.set(k, v);
     }
-    return this.send(u.toString(), { method: "GET" }, opts);
+    return this.send(u.toString(), { method: "GET" }, opts, readJson);
   }
 
-  private async send(
+  private async send<T extends HttpResponse>(
     url: string,
     init: RequestInit,
     { timeoutMs, signal: userSignal }: { timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<HttpResponse> {
+    read: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const effectiveTimeoutMs = timeoutMs ?? this.defaultTimeoutMs;
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -171,22 +235,7 @@ export class HttpClient {
           fetchInit.redirect = "error";
         }
       }
-      const response = await this.fetchImpl(url, fetchInit);
-      const text = await response.text();
-      let json: unknown = null;
-      if (text !== "") {
-        try {
-          json = JSON.parse(text);
-        } catch {
-          json = null;
-        }
-      }
-      return {
-        jsonBody: json,
-        httpStatus: response.status,
-        requestId: response.headers.get("x-request-id"),
-        rawText: text,
-      };
+      return await read(await this.fetchImpl(url, fetchInit));
     } catch (err) {
       // Distinguish the caller's own cancellation from the SDK timeout abort:
       // user cancellations must not be labelled as timeouts or retried.

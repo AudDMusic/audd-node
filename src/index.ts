@@ -42,11 +42,21 @@ export type {
   StreamCallbackMatch,
   StreamCallbackSong,
   StreamCallbackNotification,
+  StreamPlay,
+  StreamPlaysPage,
+  StreamReportRow,
   LyricsResult,
 } from "./models.js";
 
 export type { Source } from "./source.js";
 export type { Streams, SetCallbackUrlOptions, AddStreamOptions, LongpollOptions } from "./streams.js";
+export type {
+  StreamPlaysOptions,
+  StreamPlaysPageOptions,
+  StreamReportFile,
+  StreamReportFileOptions,
+  StreamReportOptions,
+} from "./streamHistory.js";
 export type { LongpollPoll } from "./longpollCore.js";
 export type { CustomCatalog, CustomCatalogAddOptions } from "./customCatalog.js";
 export type { Advanced } from "./advanced.js";

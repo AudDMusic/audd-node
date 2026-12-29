@@ -8,7 +8,7 @@ This repository is the official TypeScript / Node.js SDK for the AudD music reco
 - `src/client.ts`: the `AudD` class and its options
 - `src/models.ts`: response models and the lenient parsers (`parseRecognitionResult` and others)
 - `src/errors.ts`: the `AudDError` hierarchy
-- `src/streams.ts`, `longpollCore.ts`, `callback.ts`: streams, longpoll, callback parsing
+- `src/streams.ts`, `streamHistory.ts`, `longpollCore.ts`, `callback.ts`: streams, stored plays and airplay reports, longpoll, callback parsing
 - `src/customCatalog.ts`, `advanced.ts`: custom catalog uploads, the `advanced` namespace
 - `src/http.ts`, `retry.ts`, `source.ts`, `events.ts`: transport, retries, source detection, `onEvent`
 - `src/version.ts`: `VERSION`, which must equal `version` in `package.json` (`test/version.test.ts` checks)

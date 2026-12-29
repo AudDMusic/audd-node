@@ -65,11 +65,13 @@ describe("errors", () => {
     expect(errorClassForCode(905)).toBe(AudDSubscriptionError);
     expect(errorClassForCode(50)).toBe(AudDInvalidRequestError);
     expect(errorClassForCode(51)).toBe(AudDInvalidRequestError);
+    expect(errorClassForCode(612)).toBe(AudDInvalidRequestError);
     expect(errorClassForCode(700)).toBe(AudDInvalidRequestError);
     expect(errorClassForCode(906)).toBe(AudDInvalidRequestError);
     expect(errorClassForCode(300)).toBe(AudDInvalidAudioError);
     expect(errorClassForCode(610)).toBe(AudDStreamLimitError);
     expect(errorClassForCode(611)).toBe(AudDRateLimitError);
+    expect(errorClassForCode(613)).toBe(AudDRateLimitError);
     expect(errorClassForCode(907)).toBe(AudDNotReleasedError);
     expect(errorClassForCode(19)).toBe(AudDBlockedError);
     expect(errorClassForCode(31337)).toBe(AudDBlockedError);
