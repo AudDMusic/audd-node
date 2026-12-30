@@ -90,7 +90,7 @@ const pageOf = (plays: unknown[], next_cursor: string | null = null): Response =
   success({ plays, next_cursor });
 const errorOf = (code: number, message: string): Response =>
   Response.json({ status: "error", error: { error_code: code, error_message: message } });
-const TOO_LONG = "from `from_time` to `to_time` can be at most 92 days.";
+const TOO_LONG = "from `from_time` to `to_time` can be at most 93 days.";
 const busy = (status: number): Response => new Response("busy", { status });
 
 /** The answer to a request for a file. The default headers are those of a CSV report. */

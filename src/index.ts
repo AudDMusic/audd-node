@@ -38,6 +38,7 @@ export type {
   RecognitionResult,
   EnterpriseMatch,
   EnterpriseChunkResult,
+  CatalogSong,
   Stream as StreamRecord,
   StreamCallbackMatch,
   StreamCallbackSong,

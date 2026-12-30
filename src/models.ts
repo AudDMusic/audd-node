@@ -527,6 +527,27 @@ export function parseStream(raw: unknown): Stream {
   };
 }
 
+/** A song in your custom catalog. */
+export interface CatalogSong {
+  /** The ID that you passed to `customCatalog.add()`. */
+  audioId?: number | undefined;
+  /** How long the song is, in milliseconds. */
+  durationMs?: number | undefined;
+  extras: Record<string, unknown>;
+  rawResponse: Record<string, unknown>;
+}
+
+const CATALOG_SONG_KEYS = ["audio_id", "duration_ms"] as const;
+
+export function parseCatalog(raw: unknown): CatalogSong[] {
+  return objectsIn(raw).map((r) => ({
+    audioId: asInteger(r.audio_id),
+    durationMs: asInteger(r.duration_ms),
+    extras: pickExtras(r, CATALOG_SONG_KEYS),
+    rawResponse: r,
+  }));
+}
+
 /**
  * One candidate song in a recognition match.
  *

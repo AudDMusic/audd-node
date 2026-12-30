@@ -234,7 +234,9 @@ export function decodeOrRaise(resp: HttpResponse): Record<string, unknown> {
 
 function decodeRecognize(resp: HttpResponse): RecognitionResult | null {
   const body = decodeOrRaise(resp);
-  const result = body["result"];
+  let result = body["result"];
+  // A list has all the matches in a custom catalog (`all=true`): the first one counts.
+  if (Array.isArray(result)) result = result[0];
   // A wrong-typed `result` degrades to the no-match shape — response parsing
   // never throws on missing or wrong-typed fields.
   if (asObject(result) === undefined) return null;
@@ -351,7 +353,13 @@ export class AudD {
     if (this._customCatalog === undefined) {
       // "none": the upload is sent once and never retried automatically;
       // the caller checks the error before sending it again.
-      this._customCatalog = new CustomCatalog(this._http, this.policyFor("none"), this._onEvent);
+      this._customCatalog = new CustomCatalog(
+        this._http,
+        this.policyFor("none"),
+        this.policyFor("read"),
+        this.policyFor("mutating"),
+        this._onEvent,
+      );
     }
     return this._customCatalog;
   }

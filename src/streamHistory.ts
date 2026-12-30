@@ -7,7 +7,7 @@ export const PLAYS_TIMEOUT_MS = 90_000;
 export const REPORT_TIMEOUT_MS = 150_000;
 
 /**
- * One request can ask for at most 92 days, so a longer range is split into
+ * One request can ask for at most 93 days, so a longer range is split into
  * parts of 90 days. The last part is always longer than a day: if the clock
  * here is a bit fast, a short one could begin in the API's future.
  */
@@ -55,7 +55,7 @@ export interface StreamPlaysPageOptions extends Omit<StreamPlaysOptions, "pageSi
 export interface StreamReportOptions {
   /** Plays that started at this time or later: a `Date`, or seconds since 1970. */
   fromTime: Date | number;
-  /** Plays that started before this time. The range can be up to 92 days long. */
+  /** Plays that started before this time. The range can be up to 93 days long. */
   toTime: Date | number;
   /** One stream or several: `7`, `[7, 8]` or `"7,8"`. All of your streams by default. */
   radioId?: number | string | readonly number[];

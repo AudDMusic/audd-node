@@ -5,12 +5,12 @@ import type { HttpResponse } from "./http.js";
  * Cost-aware retry classes.
  *
  * - READ        — idempotent reads (`streams.list`, `streams.getCallbackUrl`,
- *                 `streams.plays`, `streams.report`, …):
+ *                 `streams.plays`, `streams.report`, `customCatalog.list`, …):
  *                 retry on 408/429/5xx + any connection error.
  * - RECOGNITION — `recognize`, `recognizeEnterprise`, `advanced.findLyrics`:
  *                 retry on pre-upload connection failures + 5xx.
  *                 DO NOT retry on read-timeout-after-upload (cost protection).
- * - MUTATING    — `streams.add`, `streams.delete`, etc.:
+ * - MUTATING    — `streams.add`, `streams.delete`, `customCatalog.delete`, etc.:
  *                 retry only on pre-upload connection failures. DO NOT retry
  *                 5xx (the side effect may have happened).
  * - NONE        — `customCatalog.add`: sent once, never retried

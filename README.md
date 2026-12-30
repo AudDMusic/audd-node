@@ -478,6 +478,8 @@ without loading the main module.
 > recognition. For recognition, use `recognize()` or
 > `recognizeEnterprise()`. This endpoint adds songs to your private
 > fingerprint database. Requires special access — contact api@audd.io.
+> With this access, `recognize()` searches your songs instead of our music
+> database.
 
 ```ts
 await audd.customCatalog.add({

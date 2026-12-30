@@ -72,6 +72,7 @@ describe("errors", () => {
     expect(errorClassForCode(610)).toBe(AudDStreamLimitError);
     expect(errorClassForCode(611)).toBe(AudDRateLimitError);
     expect(errorClassForCode(613)).toBe(AudDRateLimitError);
+    expect(errorClassForCode(614)).toBe(AudDRateLimitError);
     expect(errorClassForCode(907)).toBe(AudDNotReleasedError);
     expect(errorClassForCode(19)).toBe(AudDBlockedError);
     expect(errorClassForCode(31337)).toBe(AudDBlockedError);

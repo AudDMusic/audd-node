@@ -216,6 +216,7 @@ const CODE_MAP: Record<number, AudDAPIErrorCtor> = {
   610: AudDStreamLimitError,
   611: AudDRateLimitError,
   613: AudDRateLimitError,
+  614: AudDRateLimitError,
   907: AudDNotReleasedError,
   19: AudDBlockedError,
   31337: AudDBlockedError,
@@ -252,7 +253,7 @@ export interface RaiseFromErrorOpts {
 }
 
 const CUSTOM_CATALOG_PREFIX =
-  "Adding songs to your custom catalog requires enterprise access that isn't enabled on your account.\n\n" +
+  "Using a custom catalog requires enterprise access that isn't enabled on your account.\n\n" +
   "Note: the custom-catalog endpoint is for adding songs to your private fingerprint database, not for music recognition. " +
   "If you intended to identify music, use recognize(...) (or recognizeEnterprise(...) to scan beyond the first 12 seconds of a file) instead.\n\n" +
   "To request custom-catalog access, contact api@audd.io.\n\n";

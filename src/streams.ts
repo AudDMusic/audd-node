@@ -246,7 +246,7 @@ export class Streams {
    * gets all the pages.
    *
    * For the next page, pass `cursor: page.nextCursor`. The time range can be up
-   * to 92 days long here.
+   * to 93 days long here.
    */
   async playsPage(opts: StreamPlaysPageOptions = {}): Promise<StreamPlaysPage> {
     return this.getPlays(playsPageFields(opts));
