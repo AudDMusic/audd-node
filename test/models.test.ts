@@ -218,6 +218,18 @@ describe("models — EnterpriseMatch", () => {
     expect(c.songs[0]?.startSeconds).toBe(33.02);
     expect(c.songs[0]?.endSeconds).toBe(33.98);
   });
+
+  it("has no endSeconds when a match comes without an end_offset", () => {
+    // From a custom catalog, for example. An end of 0 would be before the start.
+    for (const song of [{}, { end_offset: 0 }, { end_offset: null }]) {
+      const c = parseEnterpriseChunkResult({
+        songs: [{ audio_id: 7, start_offset: 1, ...song }],
+        offset: "00:24",
+      });
+      expect(c.songs[0]?.startSeconds).toBe(24.001);
+      expect(c.songs[0]?.endSeconds).toBeUndefined();
+    }
+  });
 });
 
 describe("models — Stream", () => {

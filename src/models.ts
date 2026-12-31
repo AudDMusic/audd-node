@@ -371,7 +371,8 @@ export interface EnterpriseMatch {
   /**
    * Where this song plays in your file, in seconds — the chunk's file offset
    * plus `startOffset`/`endOffset`. `undefined` when the chunk offset is
-   * absent or unparseable. Computed during {@link parseEnterpriseChunkResult}.
+   * absent or unparseable; `endSeconds` also when there is no `endOffset`.
+   * Computed during {@link parseEnterpriseChunkResult}.
    */
   startSeconds?: number | undefined;
   endSeconds?: number | undefined;
@@ -489,7 +490,8 @@ export function parseEnterpriseChunkResult(raw: unknown): EnterpriseChunkResult 
     if (base !== undefined) {
       const baseMs = Math.round(base * 1000);
       match.startSeconds = (baseMs + (match.startOffset ?? 0)) / 1000;
-      match.endSeconds = (baseMs + (match.endOffset ?? 0)) / 1000;
+      // Without an end offset, the end is unknown.
+      if (match.endOffset) match.endSeconds = (baseMs + match.endOffset) / 1000;
     }
     return match;
   });
