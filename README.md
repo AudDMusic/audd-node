@@ -131,7 +131,7 @@ await audd.recognize(url, {
 });
 ```
 
-The same `extraParameters` field is on `RecognizeEnterpriseOptions`, `SetCallbackUrlOptions`, and `AddStreamOptions`. Typed options win on collision.
+The same `extraParameters` field is on `RecognizeEnterpriseOptions`, `SetCallbackUrlOptions`, `AddStreamOptions`, and the options for [past plays and airplay reports](#past-plays-and-airplay-reports). Typed options win on collision.
 
 ## Long files (enterprise)
 
@@ -153,7 +153,8 @@ custom-catalog matches. `startSeconds` and
 `endSeconds` are where this song plays in your file, in seconds (e.g. 64.2 to
 71.8) — feed straight to a player or ffmpeg; computed while parsing the chunked
 response, and `recognizeEnterprise` requests accurate offsets by default so
-they're precise. `startOffset`/`endOffset` are the raw millisecond positions
+they're precise. If the response doesn't say where the song ends, `endSeconds`
+is `undefined`. `startOffset`/`endOffset` are the raw millisecond positions
 within AudD's internal 12-second scan fragment behind them. Access to `isrc`,
 `upc`, and `score` requires a Startup plan or higher — [contact
 us](mailto:api@audd.io) for enterprise features.
@@ -189,7 +190,7 @@ try {
   } else if (err instanceof AudDInvalidAudioError) {
     // 300 / 400 / 500 — file unreadable / too short / unsupported
   } else if (err instanceof AudDRateLimitError) {
-    // 611 — too many requests, slow down
+    // 611 / 613 / 614 — too many requests, slow down
   } else if (err instanceof AudDConnectionError) {
     // network failure or aborted request
   } else if (err instanceof AudDAPIError) {
@@ -220,11 +221,11 @@ const audd = new AudD("...token...", {
 });
 ```
 
-A call is tried again when the connection fails. A recognition is also
-tried again after an HTTP 5xx answer. A connection can also break after the
-audio was sent, and a 5xx arrives after the upload, so a retry can send the
-audio again: with `maxRetries: 1`, every call is sent once. After a timeout,
-a recognition isn't sent again, because the server may already have the audio.
+A call is tried again when no connection could be made. A recognition is
+also tried again after an HTTP 5xx answer, and each retry sends the audio
+again: with `maxRetries: 1`, every call is sent once. After a timeout, or
+when the connection breaks after the audio was sent, a recognition isn't
+sent again, because the server may already have it.
 
 A custom `fetch` replaces the SDK's transport. On Node, the built-in
 `fetch` stops waiting for a response after 5 minutes unless its undici
@@ -256,7 +257,8 @@ per process, not one per call.
 
 Real-time recognition over a live audio stream. Once a stream is
 registered, AudD POSTs each match to your callback URL — or if you
-can't host one, drains events to a longpoll endpoint instead.
+can't host one, drains events to a longpoll endpoint instead. You can
+also [read the plays later](#past-plays-and-airplay-reports).
 
 ```ts
 await audd.streams.setCallbackUrl("https://your.app/audd-callback", {
@@ -276,7 +278,8 @@ const streams = await audd.streams.list();
 Drop `handleCallback` into any HTTP handler — Express, Fastify, Hono,
 or the bare `node:http` module. It duck-types the request: a Web
 `Request`, a Node `IncomingMessage`, or a framework request whose body
-has already been parsed all work without configuration.
+has already been parsed all work without configuration. It reads at most
+1 MiB of a body, and it throws an `AudDSerializationError` for a larger one.
 
 ```ts
 import express from "express";
@@ -472,6 +475,56 @@ The sub-entry also exports the error classes (`AudDInvalidRequestError`,
 [Errors](#errors)), so the page can tell them apart with `instanceof`
 without loading the main module.
 
+### Past plays and airplay reports
+
+AudD stores the plays of your streams for 13 months, so you can also read
+them later, without a server of your own. `streams.plays()` goes through
+all the plays in a time range:
+
+```ts
+const fromTime = new Date("2026-12-20"); // 00:00 UTC
+const toTime = new Date("2026-12-27");
+
+for await (const play of audd.streams.plays({ radioId: 42, fromTime, toTime })) {
+  console.log(play.timestamp, play.song.artist, "—", play.song.title);
+}
+```
+
+A play has everything that a match from a callback has, and also a
+`playId` and a `startTime`. Leave out the `radioId` to get the plays of
+all your streams, or pass an array of IDs. Without times, you get the last
+24 hours. `playsPage()` returns a single page with a `nextCursor`, for
+example for a web page with a "Next" button.
+
+`streams.report()` counts the plays of each song:
+
+```ts
+const rows = await audd.streams.report({ fromTime, toTime, groupBy: "song" });
+for (const row of rows) {
+  console.log(row.plays, row.artist, "—", row.title);
+}
+```
+
+Without `groupBy`, there's a row for each stream, song and day. The days are
+in UTC, or in the time zone that you set as `timezone`, for example
+`Europe/Berlin`. If you set one, let the report begin and end at midnight
+there, too: otherwise, the first and the last day aren't complete.
+
+`reportFile()` gets the report as a CSV or Excel file:
+
+```ts
+import { writeFile } from "node:fs/promises";
+
+const file = await audd.streams.reportFile({ fromTime, toTime, format: "xlsx" });
+await writeFile(file.filename, file.content);
+```
+
+A report can cover up to 93 days, and `plays()` any number of days. The
+first stored plays are from December 19, 2026, and plays are stored only
+while your account has a callback URL (`https://audd.tech/empty/` is
+enough). The [docs](https://docs.audd.io/streams#past-plays-and-airplay-reports)
+have all the fields.
+
 ## Custom catalog (advanced — not for music recognition)
 
 > The custom-catalog endpoint is **not** how you submit audio for
@@ -486,7 +539,15 @@ await audd.customCatalog.add({
   audioId: 42,
   source: "https://example.com/my-track.mp3",
 });
+
+for (const song of await audd.customCatalog.list()) {
+  console.log(song.audioId, song.durationMs);
+}
+
+await audd.customCatalog.delete(42);
 ```
+
+The formats and the limits are in the [documentation](https://docs.audd.io/upload_audio_endpoint).
 
 When a later `recognize()` or `recognizeEnterprise()` call matches one of
 your songs, the match carries the same `audioId` and `isCustomMatch` is
